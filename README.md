@@ -28,8 +28,8 @@
 
 | Identitas | Keterangan |
 | :--- | :--- |
-| Nama | Arum Syafitri Puspita |
-| NIM | Masukkan NIM |
+| Nama | Arum Syafitri Puspita Pratiwi |
+| NIM | 20240801010 |
 | Program Studi | Teknik Informatika |
 | Semester | 5 |
 | Mata Kuliah | Kriptografi |
@@ -41,7 +41,7 @@
 
 **RSA Multimedia** merupakan aplikasi berbasis desktop yang
 dikembangkan menggunakan Python dan Tkinter untuk menerapkan
-algoritma kriptografi asimetris RSA (Rivest-Shamir-Adleman).
+algoritma kriptografi asimetris RSA.
 
 Aplikasi ini memungkinkan pengguna melakukan enkripsi dan
 dekripsi terhadap teks, dokumen, gambar, audio, dan video
