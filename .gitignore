@@ -1,0 +1,17 @@
+# Python cache
+__pycache__/
+*.pyc
+
+# Virtual environment
+.venv/
+venv/
+
+# File hasil enkripsi
+*.enc
+
+# Folder hasil pengujian
+encrypted/
+decrypted/
+
+# Environment
+.env
