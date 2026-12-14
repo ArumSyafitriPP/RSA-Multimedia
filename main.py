@@ -9,6 +9,7 @@ import rsa_text
 import rsa_image
 import rsa_audio
 import rsa_video
+import activity_log
 
 modules = (rsa_text, rsa_image, rsa_audio, rsa_video)
 
@@ -56,12 +57,19 @@ def generate_key(p, q, e):
 def generate_key_gui():
     global public_key, private_key
 
+    start_time = activity_log.start_timer()
+
     try:
         p = int(entry_p.get())
         q = int(entry_q.get())
         e = int(entry_e.get())
 
         public_key, private_key = generate_key(p, q, e)
+
+        # Menghitung durasi pembentukan kunci
+        duration = activity_log.end_timer(start_time)
+
+        # Membagikan kunci ke seluruh modul RSA
         for module in modules:
             module.public_key = public_key
             module.private_key = private_key
@@ -76,23 +84,48 @@ def generate_key_gui():
                  f"Private Key : {private_key}"
         )
 
+        # Menampilkan status dan durasi proses
         label_status.config(
-            text="Status: Kunci RSA berhasil dibuat"
+            text=f"Status: Kunci RSA berhasil dibuat | "
+                 f"Waktu proses: {duration:.6f} detik"
+        )
+
+        # Mencatat aktivitas berhasil
+        activity_log.add_log(
+            activity="Generate Key",
+            description="Pembentukan pasangan kunci RSA berhasil",
+            duration=duration,
+            status="Berhasil"
         )
 
     except ValueError as error:
+
+        duration = activity_log.end_timer(start_time)
+
         public_key = None
         private_key = None
+
         for module in modules:
             module.public_key = None
             module.private_key = None
 
-        label_result.config(text="Belum ada kunci RSA")
-        label_status.config(text="Status: Gagal membuat kunci")
+        label_result.config(
+            text="Belum ada kunci RSA"
+        )
+
+        label_status.config(
+            text="Status: Gagal membuat kunci"
+        )
+
+        # Mencatat aktivitas gagal
+        activity_log.add_log(
+            activity="Generate Key",
+            description="Input atau parameter RSA tidak valid",
+            duration=duration,
+            status="Gagal"
+        )
 
         messagebox.showerror("Error", str(error))
-
-
 
 # Membuat jendela utama
 root = tk.Tk()
@@ -212,13 +245,14 @@ tab_text = tk.Frame(notebook, bg="#F0F4F8")
 tab_image = tk.Frame(notebook, bg="#F0F4F8")
 tab_audio = tk.Frame(notebook, bg="#F0F4F8")
 tab_video = tk.Frame(notebook, bg="#F0F4F8")
-
+tab_log = tk.Frame(notebook, bg="#F0F4F8")
 
 # Menambahkan halaman ke menu tab
 notebook.add(tab_text, text="TEXT")
 notebook.add(tab_image, text="IMAGE")
 notebook.add(tab_audio, text="AUDIO")
 notebook.add(tab_video, text="VIDEO")
+notebook.add(tab_log, text="ACTIVITY LOG")
 
 
 # Menampilkan status aplikasi
@@ -239,6 +273,8 @@ label_status.pack(side="bottom", fill="x", padx=20, pady=5, before=notebook)
 for module, tab in zip(modules, (tab_text, tab_image, tab_audio, tab_video)):
     module.build_tab(tab, root, label_status)
 
+# Memasang tampilan Activity Log
+activity_log.build_tab(tab_log, root, label_status)
 
 def change_tab(event):
     rsa_video.stop_video()

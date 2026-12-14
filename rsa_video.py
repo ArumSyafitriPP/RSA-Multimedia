@@ -1,614 +1,1333 @@
+
 import tkinter as tk
 from tkinter import messagebox, filedialog
-from PIL import Image, ImageTk
+from pathlib import Path
 from math import gcd
+from PIL import Image, ImageTk
 import cv2
 import os
+import activity_log
 
 
-# Memeriksa bilangan prima
+# ==========================================
+# KONFIGURASI
+# ==========================================
+
+public_key = None
+private_key = None
+
+original_path = None
+encrypted_path = None
+decrypted_path = None
+
+video_capture = None
+video_job = None
+
+BG = "#F0F4F8"
+PRIMARY = "#18365C"
+SECONDARY = "#64748B"
+
+MAX_SIZE = 10_000_000
+
+VIDEO_EXTENSIONS = {
+    ".mp4", ".avi", ".mov", ".mkv"
+}
+
+VIDEO_TYPES = [
+    ("File Video", "*.mp4 *.avi *.mov *.mkv"),
+    ("MP4", "*.mp4"),
+    ("AVI", "*.avi"),
+    ("MOV", "*.mov"),
+    ("MKV", "*.mkv")
+]
+
+
+# ==========================================
+# PEMBENTUKAN KUNCI RSA
+# ==========================================
+
 def is_prime(number):
+
     if number < 2:
         return False
 
     for i in range(2, int(number ** 0.5) + 1):
+
         if number % i == 0:
             return False
 
     return True
 
 
-# Membuat pasangan kunci RSA
 def generate_key(p, q, e):
 
     if not is_prime(p) or not is_prime(q):
-        raise ValueError("p dan q harus bilangan prima")
+        raise ValueError(
+            "p dan q harus bilangan prima"
+        )
 
     if p == q:
-        raise ValueError("p dan q harus berbeda")
+        raise ValueError(
+            "p dan q harus berbeda"
+        )
 
     n = p * q
     phi = (p - 1) * (q - 1)
 
-    if n <= 255:
-        raise ValueError("Nilai n harus lebih besar dari 255")
-
     if not (1 < e < phi) or gcd(e, phi) != 1:
-        raise ValueError("Nilai e tidak valid")
+        raise ValueError(
+            "Nilai e tidak valid"
+        )
 
     d = pow(e, -1, phi)
 
-    public_key = (e, n)
-    private_key = (d, n)
-
-    print("Nilai n   :", n)
-    print("Nilai phi :", phi)
-    print("Nilai d   :", d)
-
-    return public_key, private_key
+    return (e, n), (d, n)
 
 
-# Fungsi enkripsi video
+# ==========================================
+# VALIDASI LOKASI FILE
+# ==========================================
+
+def check_paths(source, target):
+
+    if Path(source).resolve() == Path(target).resolve():
+
+        raise ValueError(
+            "File tujuan tidak boleh sama dengan file sumber"
+        )
+
+    if os.path.exists(target):
+
+        if os.path.samefile(source, target):
+
+            raise ValueError(
+                "File tujuan tidak boleh sama dengan file sumber"
+            )
+
+
+# ==========================================
+# ENKRIPSI VIDEO RSA
+# ==========================================
+
 def encrypt_video(input_path, output_path, public_key):
+
+    check_paths(input_path, output_path)
+
     e, n = public_key
 
-    # Membaca file video dalam bentuk byte
+    if n <= 255:
+
+        raise ValueError(
+            "Nilai n harus lebih besar dari 255"
+        )
+
+    if Path(input_path).suffix.lower() not in VIDEO_EXTENSIONS:
+
+        raise ValueError(
+            "Format video tidak didukung"
+        )
+
+    # Membaca video dalam bentuk biner
     with open(input_path, "rb") as file:
-        video_data = file.read(10_000_001)
 
-    # Validasi ukuran maksimal 10 MB
-    if len(video_data) > 10_000_000:
-        raise ValueError("Ukuran video maksimal 10 MB")
+        data = file.read(MAX_SIZE + 1)
 
-    # Menentukan ukuran byte ciphertext
+    if len(data) > MAX_SIZE:
+
+        raise ValueError(
+            "Ukuran video maksimal 10 MB"
+        )
+
+    if not data:
+
+        raise ValueError(
+            "File video kosong"
+        )
+
     byte_size = (n.bit_length() + 7) // 8
 
-    # Proses enkripsi RSA
-    encrypted_data = bytearray()
-
-    for m in video_data:
-        c = pow(m, e, n)
-        encrypted_data.extend(c.to_bytes(byte_size, "big"))
+    # Membentuk kemungkinan ciphertext setiap byte
+    blocks = [
+        pow(m, e, n).to_bytes(byte_size, "big")
+        for m in range(256)
+    ]
 
     # Menyimpan hasil enkripsi
     with open(output_path, "wb") as file:
-        file.write(encrypted_data)
+
+        for i in range(0, len(data), 65536):
+
+            file.write(
+                b"".join(
+                    blocks[m]
+                    for m in data[i:i + 65536]
+                )
+            )
 
 
-# Fungsi dekripsi video
+# ==========================================
+# DEKRIPSI VIDEO RSA
+# ==========================================
+
 def decrypt_video(input_path, output_path, private_key):
+
+    check_paths(input_path, output_path)
+
     d, n = private_key
 
-    # Membaca file hasil enkripsi
-    with open(input_path, "rb") as file:
-        encrypted_data = file.read()
+    if n <= 255:
 
-    # Menentukan ukuran byte ciphertext
+        raise ValueError(
+            "Nilai n harus lebih besar dari 255"
+        )
+
     byte_size = (n.bit_length() + 7) // 8
 
-    # Validasi data terenkripsi
-    if len(encrypted_data) % byte_size != 0:
-        raise ValueError("File enkripsi tidak valid")
+    length = os.path.getsize(input_path)
 
-    decrypted_data = bytearray()
+    if length == 0:
 
-    # Proses dekripsi RSA
-    for i in range(0, len(encrypted_data), byte_size):
-        block = encrypted_data[i:i + byte_size]
+        raise ValueError(
+            "File enkripsi kosong"
+        )
 
-        c = int.from_bytes(block, "big")
+    if length % byte_size or length // byte_size > MAX_SIZE:
 
-        if c >= n:
-            raise ValueError("Ciphertext tidak valid")
+        raise ValueError(
+            "Ukuran atau format file enkripsi tidak valid"
+        )
 
-        m = pow(c, d, n)
+    result = bytearray()
+    cache = {}
 
-        if m > 255:
-            raise ValueError("Kunci dekripsi tidak sesuai")
+    with open(input_path, "rb") as file:
 
-        decrypted_data.append(m)
+        while chunk := file.read(byte_size * 65536):
+
+            if len(chunk) % byte_size:
+
+                raise ValueError(
+                    "File enkripsi tidak lengkap"
+                )
+
+            for i in range(0, len(chunk), byte_size):
+
+                block = chunk[i:i + byte_size]
+
+                if block not in cache:
+
+                    c = int.from_bytes(block, "big")
+
+                    if c >= n:
+
+                        raise ValueError(
+                            "Ciphertext tidak valid"
+                        )
+
+                    m = pow(c, d, n)
+
+                    if m > 255:
+
+                        raise ValueError(
+                            "Kunci dekripsi tidak sesuai"
+                        )
+
+                    cache[block] = m
+
+                result.append(cache[block])
+
+            if len(result) > MAX_SIZE:
+
+                raise ValueError(
+                    "Ukuran hasil melebihi 10 MB"
+                )
 
     # Menyimpan hasil dekripsi
     with open(output_path, "wb") as file:
-        file.write(decrypted_data)
+
+        file.write(result)
 
 
-# Variabel penyimpanan kunci dan file
-public_key = None
-private_key = None
-video_path = ""
-encrypted_path = ""
-decrypted_path = ""
+# ==========================================
+# MENAMPILKAN FRAME VIDEO
+# ==========================================
 
-# Variabel pemutar video
-cap = None
-after_id = None
-playing = False
-
-
-
-# Tombol Pilih Video
-def select_video():
-    global video_path
-
-    path = filedialog.askopenfilename(
-        title="Pilih File Video",
-        filetypes=[
-            ("File Video", "*.mp4 *.avi *.mov *.mkv")
-        ]
-    )
-
-    if path:
-        try:
-            if os.path.getsize(path) > 10_000_000:
-                raise ValueError("Ukuran video maksimal 10 MB")
-
-            show_preview(path, label_original)
-            stop_video()
-
-            video_path = path
-
-            label_status.config(
-                text="Status: Video berhasil dipilih"
-            )
-
-        except (ValueError, OSError, cv2.error) as error:
-            messagebox.showerror("Error", str(error))
-
-
-# Tombol Enkripsi Video
-def encrypt_gui():
-    global encrypted_path
-
-    if public_key is None:
-        messagebox.showwarning(
-            "Peringatan", "Generate key terlebih dahulu!"
-        )
-        return
-
-    if not video_path:
-        messagebox.showwarning(
-            "Peringatan", "Pilih video terlebih dahulu!"
-        )
-        return
-
-    output_path = filedialog.asksaveasfilename(
-        title="Simpan Hasil Enkripsi",
-        initialfile=os.path.basename(video_path) + ".enc",
-        defaultextension=".enc",
-        filetypes=[("File Enkripsi", "*.enc")]
-    )
-
-    if output_path:
-        try:
-            if os.path.normcase(os.path.abspath(output_path)) == os.path.normcase(os.path.abspath(video_path)):
-                raise ValueError("Jangan menimpa video asli")
-
-            encrypt_video(
-                video_path, output_path, public_key
-            )
-
-            encrypted_path = output_path
-
-            label_status.config(
-                text="Status: Enkripsi video berhasil"
-            )
-
-            messagebox.showinfo(
-                "Berhasil", "Video berhasil dienkripsi!"
-            )
-
-        except (ValueError, OSError) as error:
-            messagebox.showerror("Error", str(error))
-
-
-# Tombol Pilih File Enkripsi
-def select_encrypted():
-    global encrypted_path
-
-    path = filedialog.askopenfilename(
-        title="Pilih File Enkripsi",
-        filetypes=[("File Enkripsi", "*.enc")]
-    )
-
-    if path:
-        encrypted_path = path
-
-        label_status.config(
-            text="Status: File enkripsi berhasil dipilih"
-        )
-
-
-# Tombol Dekripsi Video
-def decrypt_gui():
-    global decrypted_path
-
-    if private_key is None:
-        messagebox.showwarning(
-            "Peringatan", "Generate key terlebih dahulu!"
-        )
-        return
-
-    if not encrypted_path:
-        messagebox.showwarning(
-            "Peringatan", "Pilih file enkripsi terlebih dahulu!"
-        )
-        return
-
-    original_name = os.path.splitext(encrypted_path)[0]
-    extension = os.path.splitext(original_name)[1]
-
-    if extension.lower() not in (".mp4", ".avi", ".mov", ".mkv"):
-        extension = ".mp4"
-
-    output_path = filedialog.asksaveasfilename(
-        title="Simpan Hasil Dekripsi",
-        initialfile="hasil_dekripsi_video" + extension,
-        defaultextension=extension,
-        filetypes=[
-            ("MP4", "*.mp4"),
-            ("AVI", "*.avi"),
-            ("MOV", "*.mov"),
-            ("MKV", "*.mkv")
-        ]
-    )
-
-    if output_path:
-        try:
-            output_abs = os.path.normcase(os.path.abspath(output_path))
-
-            for path in (encrypted_path, video_path):
-                if path and output_abs == os.path.normcase(os.path.abspath(path)):
-                    raise ValueError("Jangan menimpa file asli atau file enkripsi")
-
-            stop_video()
-
-            decrypt_video(
-                encrypted_path, output_path, private_key
-            )
-
-            show_preview(output_path, label_decrypted)
-
-            decrypted_path = output_path
-
-            label_status.config(
-                text="Status: Dekripsi video berhasil"
-            )
-
-            messagebox.showinfo(
-                "Berhasil", "Video berhasil didekripsi!"
-            )
-
-        except (ValueError, OSError, cv2.error) as error:
-            messagebox.showerror("Error", str(error))
-
-
-# Menampilkan frame video
 def display_frame(frame, label):
-    frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
 
-    image = Image.fromarray(frame)
-    image.thumbnail((280, 140))
+    frame_rgb = cv2.cvtColor(
+        frame,
+        cv2.COLOR_BGR2RGB
+    )
 
-    photo = ImageTk.PhotoImage(image)
+    image = Image.fromarray(frame_rgb)
 
-    label.config(image=photo, text="")
+    image.thumbnail((320, 180))
+
+    photo = ImageTk.PhotoImage(
+        image,
+        master=root
+    )
+
+    label.config(
+        image=photo,
+        text=""
+    )
+
     label.image = photo
 
 
-# Menampilkan preview video
+# ==========================================
+# MENAMPILKAN PREVIEW VIDEO
+# ==========================================
+
 def show_preview(path, label):
-    video = cv2.VideoCapture(path)
+
+    capture = cv2.VideoCapture(path)
 
     try:
-        ret, frame = video.read()
 
-        if not ret:
-            raise ValueError("Video tidak dapat dibaca")
+        success, frame = capture.read()
 
-        display_frame(frame, label)
+        if not success:
+
+            raise ValueError(
+                "Video tidak dapat dibuka atau format tidak didukung"
+            )
+
+        display_frame(
+            frame,
+            label
+        )
 
     finally:
-        video.release()
+
+        capture.release()
 
 
-# Fungsi memutar video
-def play_video(path, label):
-    global cap, playing
+# ==========================================
+# MENGHENTIKAN VIDEO
+# ==========================================
+
+def stop_video(update_status=True):
+
+    global video_capture
+    global video_job
+
+    if video_job is not None:
+
+        try:
+            root.after_cancel(video_job)
+        except tk.TclError:
+            pass
+
+        video_job = None
+
+    if video_capture is not None:
+
+        video_capture.release()
+        video_capture = None
+
+    if update_status:
+
+        label_status.config(
+            text="Status: Pemutaran video dihentikan"
+        )
+
+
+# ==========================================
+# MEMUTAR VIDEO
+# ==========================================
+
+def play_video(path, label, description):
+
+    global video_capture
+    global video_job
 
     if not path:
+
         messagebox.showwarning(
-            "Peringatan", "Belum ada file video!"
+            "Peringatan",
+            "Belum ada file video yang dipilih!"
         )
+
         return
 
-    stop_video()
-
-    cap = cv2.VideoCapture(path)
-
-    if not cap.isOpened():
-        cap.release()
-        cap = None
+    if not os.path.exists(path):
 
         messagebox.showerror(
-            "Error", "Video tidak dapat diputar"
+            "Error",
+            "File video tidak ditemukan"
         )
+
         return
 
-    playing = True
+    stop_video(False)
+
+    video_capture = cv2.VideoCapture(path)
+
+    if not video_capture.isOpened():
+
+        stop_video(False)
+
+        messagebox.showerror(
+            "Error",
+            "Video tidak dapat diputar"
+        )
+
+        return
+
+    fps = video_capture.get(cv2.CAP_PROP_FPS)
+
+    if not (0 < fps < 1000):
+        fps = 25
+
+    delay = max(1, int(1000 / fps))
 
     label_status.config(
-        text="Status: Sedang memutar " + os.path.basename(path)
+        text=f"Status: Memutar {description}"
     )
 
-    update_video(label)
+    def update_frame():
+
+        global video_job
+
+        video_job = None
+
+        if video_capture is None:
+            return
+
+        success, frame = video_capture.read()
+
+        if success:
+
+            display_frame(
+                frame,
+                label
+            )
+
+            video_job = root.after(
+                delay,
+                update_frame
+            )
+
+        else:
+
+            stop_video(False)
+
+            label_status.config(
+                text="Status: Pemutaran video selesai"
+            )
+
+    update_frame()
 
 
-# Memperbarui frame video
-def update_video(label):
-    global cap, playing, after_id
-
-    after_id = None
-
-    if not playing or cap is None:
-        return
-
-    ret, frame = cap.read()
-
-    if ret:
-        display_frame(frame, label)
-
-        fps = cap.get(cv2.CAP_PROP_FPS)
-
-        if not (0 < fps <= 240):
-            fps = 25
-
-        delay = max(1, int(1000 / fps))
-
-        after_id = root.after(
-            delay, lambda: update_video(label)
-        )
-
-    else:
-        stop_video()
-        label_status.config(
-            text="Status: Video selesai diputar"
-        )
-
-
-# Tombol Play Video Asli
 def play_original():
-    play_video(video_path, label_original)
 
-
-# Tombol Play Hasil Dekripsi
-def play_decrypted():
-    play_video(decrypted_path, label_decrypted)
-
-
-# Tombol Stop Video
-def stop_video():
-    global cap, playing, after_id
-
-    playing = False
-
-    if after_id is not None:
-        root.after_cancel(after_id)
-        after_id = None
-
-    if cap is not None:
-        cap.release()
-        cap = None
-
-    label_status.config(
-        text="Status: Video dihentikan"
+    play_video(
+        original_path,
+        label_original,
+        "video asli"
     )
 
 
-# Tombol Reset
-def reset_gui():
-    global video_path, encrypted_path, decrypted_path
+def play_decrypted():
 
-    stop_video()
-
-
-    video_path = ""
-    encrypted_path = ""
-    decrypted_path = ""
+    play_video(
+        decrypted_path,
+        label_decrypted,
+        "video hasil dekripsi"
+    )
 
 
+# ==========================================
+# MEMILIH VIDEO ASLI
+# ==========================================
 
-    label_original.config(image="", text="Video Asli")
-    label_original.image = None
+def choose_video_gui():
 
-    label_decrypted.config(image="", text="Hasil Dekripsi")
+    global original_path
+    global encrypted_path
+    global decrypted_path
+
+    path = filedialog.askopenfilename(
+        parent=root,
+        title="Pilih Video",
+        filetypes=VIDEO_TYPES
+    )
+
+    if not path:
+        return
+
+    try:
+
+        if Path(path).suffix.lower() not in VIDEO_EXTENSIONS:
+
+            raise ValueError(
+                "Gunakan video MP4, AVI, MOV, atau MKV"
+            )
+
+        if os.path.getsize(path) > MAX_SIZE:
+
+            raise ValueError(
+                "Ukuran video maksimal 10 MB"
+            )
+
+        if os.path.getsize(path) == 0:
+
+            raise ValueError(
+                "File video kosong"
+            )
+
+        stop_video(False)
+
+        show_preview(
+            path,
+            label_original
+        )
+
+        original_path = path
+        encrypted_path = None
+        decrypted_path = None
+
+        original_info.set(
+            f"{Path(path).name} | "
+            f"{os.path.getsize(path) / 1024:.2f} KiB"
+        )
+
+        decrypted_info.set(
+            "Belum ada hasil dekripsi"
+        )
+
+        label_decrypted.config(
+            image="",
+            text="Hasil Dekripsi"
+        )
+
+        label_decrypted.image = None
+
+        encryption_time.set(
+            "Waktu enkripsi: -"
+        )
+
+        decryption_time.set(
+            "Waktu dekripsi: -"
+        )
+
+        label_status.config(
+            text="Status: Video berhasil dipilih"
+        )
+
+    except (ValueError, OSError, cv2.error) as error:
+
+        messagebox.showerror(
+            "Error",
+            str(error)
+        )
+
+
+# ==========================================
+# GUI ENKRIPSI VIDEO + DURASI
+# ==========================================
+
+def encrypt_gui():
+
+    global encrypted_path
+    global decrypted_path
+
+    if public_key is None:
+
+        messagebox.showwarning(
+            "Peringatan",
+            "Generate key terlebih dahulu!"
+        )
+
+        return
+
+    if original_path is None:
+
+        messagebox.showwarning(
+            "Peringatan",
+            "Pilih video terlebih dahulu!"
+        )
+
+        return
+
+    output_path = filedialog.asksaveasfilename(
+        parent=root,
+        title="Simpan Hasil Enkripsi",
+        defaultextension=".enc",
+        initialfile=Path(original_path).name + ".enc",
+        filetypes=[
+            ("File Enkripsi", "*.enc")
+        ]
+    )
+
+    if not output_path:
+        return
+
+    start_time = None
+    duration = None
+
+    try:
+
+        if Path(output_path).suffix.lower() != ".enc":
+
+            raise ValueError(
+                "Gunakan ekstensi .enc"
+            )
+
+        stop_video(False)
+
+        filename = Path(original_path).name
+
+        file_size = os.path.getsize(
+            original_path
+        ) / 1024
+
+        encrypted_path = None
+        decrypted_path = None
+
+        label_decrypted.config(
+            image="",
+            text="Hasil Dekripsi"
+        )
+
+        label_decrypted.image = None
+
+        decrypted_info.set(
+            "Belum ada hasil dekripsi"
+        )
+
+        encryption_time.set(
+            "Waktu enkripsi: -"
+        )
+
+        decryption_time.set(
+            "Waktu dekripsi: -"
+        )
+
+        # Mulai menghitung waktu enkripsi
+        start_time = activity_log.start_timer()
+
+        encrypt_video(
+            original_path,
+            output_path,
+            public_key
+        )
+
+        # Menghitung durasi enkripsi
+        duration = activity_log.end_timer(start_time)
+
+        encrypted_path = output_path
+
+        # Menampilkan waktu enkripsi
+        encryption_time.set(
+            f"Waktu enkripsi: {duration:.6f} detik"
+        )
+
+        label_status.config(
+            text=f"Status: Enkripsi video berhasil | "
+                 f"Waktu proses: {duration:.6f} detik"
+        )
+
+        # Mencatat Activity Log
+        activity_log.add_log(
+            activity="Enkripsi Video",
+            description=f"{filename} | {file_size:.2f} KiB",
+            duration=duration,
+            status="Berhasil"
+        )
+
+        messagebox.showinfo(
+            "Berhasil",
+            f"Video berhasil dienkripsi!\n\n"
+            f"Nama file: {filename}\n"
+            f"Ukuran: {file_size:.2f} KiB\n"
+            f"Waktu proses: {duration:.6f} detik"
+        )
+
+    except (ValueError, OSError, OverflowError) as error:
+
+        if duration is None and start_time is not None:
+
+            duration = activity_log.end_timer(start_time)
+
+        encryption_time.set(
+            "Waktu enkripsi: -"
+        )
+
+        activity_log.add_log(
+            activity="Enkripsi Video",
+            description="Enkripsi video gagal",
+            duration=duration,
+            status="Gagal"
+        )
+
+        label_status.config(
+            text="Status: Enkripsi video gagal"
+        )
+
+        messagebox.showerror(
+            "Error",
+            str(error)
+        )
+
+
+# ==========================================
+# MEMILIH FILE ENKRIPSI
+# ==========================================
+
+def choose_encrypted_gui():
+
+    global encrypted_path
+    global decrypted_path
+
+    path = filedialog.askopenfilename(
+        parent=root,
+        title="Pilih File Enkripsi",
+        filetypes=[
+            ("File Enkripsi", "*.enc")
+        ]
+    )
+
+    if not path:
+        return
+
+    if Path(path).suffix.lower() != ".enc":
+
+        messagebox.showwarning(
+            "Peringatan",
+            "Pilih file dengan ekstensi .enc"
+        )
+
+        return
+
+    name = Path(path).name[:-4]
+    ext = Path(name).suffix.lower()
+
+    if ext and ext not in VIDEO_EXTENSIONS:
+
+        messagebox.showwarning(
+            "Peringatan",
+            "File tersebut bukan file enkripsi video"
+        )
+
+        return
+
+    stop_video(False)
+
+    encrypted_path = path
+    decrypted_path = None
+
+    label_decrypted.config(
+        image="",
+        text="Hasil Dekripsi"
+    )
+
     label_decrypted.image = None
 
-    label_status.config(text="Status: Siap digunakan")
+    decrypted_info.set(
+        f"File dipilih: {Path(path).name}"
+    )
+
+    decryption_time.set(
+        "Waktu dekripsi: -"
+    )
+
+    label_status.config(
+        text="Status: File enkripsi berhasil dipilih"
+    )
 
 
+# ==========================================
+# GUI DEKRIPSI VIDEO + DURASI
+# ==========================================
 
-# Memasang GUI modul pada tab aplikasi utama
+def decrypt_gui():
+
+    global decrypted_path
+
+    if private_key is None:
+
+        messagebox.showwarning(
+            "Peringatan",
+            "Generate key terlebih dahulu!"
+        )
+
+        return
+
+    if encrypted_path is None:
+
+        messagebox.showwarning(
+            "Peringatan",
+            "Pilih file enkripsi terlebih dahulu!"
+        )
+
+        return
+
+    name = Path(encrypted_path).name[:-4]
+
+    ext = Path(name).suffix.lower()
+
+    if ext and ext not in VIDEO_EXTENSIONS:
+
+        messagebox.showwarning(
+            "Peringatan",
+            "Format video tidak didukung"
+        )
+
+        return
+
+    if ext in VIDEO_EXTENSIONS:
+
+        default_ext = ext
+
+    elif original_path:
+
+        default_ext = Path(original_path).suffix.lower()
+
+    else:
+
+        default_ext = ".mp4"
+
+    output_path = filedialog.asksaveasfilename(
+        parent=root,
+        title="Simpan Hasil Dekripsi",
+        initialfile=Path(name).stem + "_hasil" + default_ext,
+        defaultextension=default_ext,
+        filetypes=VIDEO_TYPES
+    )
+
+    if not output_path:
+        return
+
+    start_time = None
+    duration = None
+
+    try:
+
+        output_ext = Path(
+            output_path
+        ).suffix.lower()
+
+        if output_ext not in VIDEO_EXTENSIONS:
+
+            raise ValueError(
+                "Gunakan ekstensi video yang sesuai"
+            )
+
+        if ext in VIDEO_EXTENSIONS and output_ext != ext:
+
+            raise ValueError(
+                f"Gunakan ekstensi video asli: {ext}"
+            )
+
+        # Mencegah video asli tertimpa
+        if original_path and os.path.exists(original_path):
+
+            check_paths(
+                original_path,
+                output_path
+            )
+
+        stop_video(False)
+
+        decrypted_path = None
+
+        label_decrypted.config(
+            image="",
+            text="Hasil Dekripsi"
+        )
+
+        label_decrypted.image = None
+
+        decrypted_info.set(
+            "Belum ada hasil dekripsi"
+        )
+
+        decryption_time.set(
+            "Waktu dekripsi: -"
+        )
+
+        # Mulai menghitung waktu dekripsi
+        start_time = activity_log.start_timer()
+
+        decrypt_video(
+            encrypted_path,
+            output_path,
+            private_key
+        )
+
+        # Menghitung durasi dekripsi
+        duration = activity_log.end_timer(start_time)
+
+        # Menampilkan preview hasil dekripsi
+        show_preview(
+            output_path,
+            label_decrypted
+        )
+
+        decrypted_path = output_path
+
+        file_size = os.path.getsize(
+            output_path
+        ) / 1024
+
+        decrypted_info.set(
+            f"{Path(output_path).name} | "
+            f"{file_size:.2f} KiB"
+        )
+
+        # Menampilkan waktu dekripsi
+        decryption_time.set(
+            f"Waktu dekripsi: {duration:.6f} detik"
+        )
+
+        label_status.config(
+            text=f"Status: Dekripsi video berhasil | "
+                 f"Waktu proses: {duration:.6f} detik"
+        )
+
+        # Mencatat Activity Log
+        activity_log.add_log(
+            activity="Dekripsi Video",
+            description=(
+                f"{Path(encrypted_path).name} | "
+                f"Hasil: {file_size:.2f} KiB"
+            ),
+            duration=duration,
+            status="Berhasil"
+        )
+
+        messagebox.showinfo(
+            "Berhasil",
+            f"Video berhasil didekripsi!\n\n"
+            f"Nama file: {Path(output_path).name}\n"
+            f"Ukuran hasil: {file_size:.2f} KiB\n"
+            f"Waktu proses: {duration:.6f} detik"
+        )
+
+    except (ValueError, OSError, OverflowError, cv2.error) as error:
+
+        if duration is None and start_time is not None:
+
+            duration = activity_log.end_timer(start_time)
+
+        decryption_time.set(
+            "Waktu dekripsi: -"
+        )
+
+        activity_log.add_log(
+            activity="Dekripsi Video",
+            description="Dekripsi atau validasi video gagal",
+            duration=duration,
+            status="Gagal"
+        )
+
+        label_status.config(
+            text="Status: Dekripsi atau validasi video gagal"
+        )
+
+        messagebox.showerror(
+            "Error",
+            str(error)
+        )
+
+
+# ==========================================
+# RESET VIDEO
+# ==========================================
+
+def reset_gui():
+
+    global original_path
+    global encrypted_path
+    global decrypted_path
+
+    stop_video(False)
+
+    original_path = None
+    encrypted_path = None
+    decrypted_path = None
+
+    label_original.config(
+        image="",
+        text="Video Asli"
+    )
+
+    label_decrypted.config(
+        image="",
+        text="Hasil Dekripsi"
+    )
+
+    label_original.image = None
+    label_decrypted.image = None
+
+    original_info.set(
+        "Belum ada video"
+    )
+
+    decrypted_info.set(
+        "Belum ada hasil dekripsi"
+    )
+
+    encryption_time.set(
+        "Waktu enkripsi: -"
+    )
+
+    decryption_time.set(
+        "Waktu dekripsi: -"
+    )
+
+    label_status.config(
+        text="Status: Video berhasil direset"
+    )
+
+
+# ==========================================
+# GUI UTAMA TAB RSA VIDEO
+# ==========================================
+
 def build_tab(parent, main_root, status):
-    global root, label_status, label_original, label_decrypted
+
+    global root
+    global label_status
+
+    global label_original
+    global label_decrypted
+
+    global original_info
+    global decrypted_info
+
+    global encryption_time
+    global decryption_time
+
     root = main_root
     label_status = status
-    # Bagian enkripsi dan dekripsi video
-    frame_video = tk.LabelFrame(
+
+    original_info = tk.StringVar(
+        master=parent,
+        value="Belum ada video"
+    )
+
+    decrypted_info = tk.StringVar(
+        master=parent,
+        value="Belum ada hasil dekripsi"
+    )
+
+    encryption_time = tk.StringVar(
+        master=parent,
+        value="Waktu enkripsi: -"
+    )
+
+    decryption_time = tk.StringVar(
+        master=parent,
+        value="Waktu dekripsi: -"
+    )
+
+
+    # ======================================
+    # TOMBOL RESET
+    # ======================================
+
+    tk.Button(
+        parent,
+        text="Reset",
+        command=reset_gui,
+        bg=SECONDARY,
+        fg="white",
+        width=20
+    ).pack(
+        side="bottom",
+        pady=5
+    )
+
+
+    # ======================================
+    # CONTAINER UTAMA
+    # ======================================
+
+    frame_main = tk.LabelFrame(
         parent,
         text="2. Enkripsi dan Dekripsi Video",
         font=("Arial", 11, "bold"),
-        bg="#F0F4F8",
+        bg=BG,
         padx=10,
         pady=3
     )
-    frame_video.pack(fill="x", padx=12, pady=3)
 
-    frame_video.columnconfigure(0, weight=1)
-    frame_video.columnconfigure(1, weight=1)
+    frame_main.pack(
+        fill="both",
+        expand=True,
+        padx=12,
+        pady=3
+    )
+
+    frame_main.columnconfigure(
+        0, weight=1
+    )
+
+    frame_main.columnconfigure(
+        1, weight=1
+    )
 
 
-    # Judul preview video
+    # ======================================
+    # BAGIAN VIDEO ASLI
+    # ======================================
+
+    frame_original = tk.Frame(
+        frame_main,
+        bg=BG
+    )
+
+    frame_original.grid(
+        row=0,
+        column=0,
+        sticky="nsew",
+        padx=10
+    )
+
     tk.Label(
-        frame_video,
+        frame_original,
         text="Video Asli",
         font=("Arial", 11, "bold"),
-        bg="#F0F4F8"
-    ).grid(row=0, column=0, pady=3)
+        bg=BG
+    ).pack(pady=2)
 
-    tk.Label(
-        frame_video,
-        text="Hasil Dekripsi",
-        font=("Arial", 11, "bold"),
-        bg="#F0F4F8"
-    ).grid(row=0, column=1, pady=3)
-
-
-    # Tempat preview video asli
     preview_original = tk.Frame(
-        frame_video,
-        width=300,
-        height=150,
-        bg="black",
-        relief="solid",
-        bd=1
+        frame_original,
+        width=320,
+        height=180,
+        bg="white",
+        highlightbackground=SECONDARY,
+        highlightthickness=1
     )
-    preview_original.grid(row=1, column=0, padx=10)
+
+    preview_original.pack(pady=2)
     preview_original.pack_propagate(False)
 
     label_original = tk.Label(
         preview_original,
         text="Video Asli",
-        bg="black",
-        fg="white"
+        bg="white"
     )
-    label_original.pack(fill="both", expand=True)
+
+    label_original.pack(
+        fill="both",
+        expand=True
+    )
+
+    # Informasi video asli
+    tk.Label(
+        frame_original,
+        textvariable=original_info,
+        font=("Arial", 9),
+        bg=BG,
+        wraplength=380
+    ).pack(pady=2)
+
+    # Container tombol Play dan Stop
+    control_original = tk.Frame(
+        frame_original,
+        bg=BG
+    )
+
+    control_original.pack(pady=2)
+
+    tk.Button(
+        control_original,
+        text="Play Video Asli",
+        command=play_original,
+        bg=PRIMARY,
+        fg="white",
+        width=16
+    ).pack(
+        side="left",
+        padx=3
+    )
+
+    tk.Button(
+        control_original,
+        text="Stop",
+        command=stop_video,
+        bg=SECONDARY,
+        fg="white",
+        width=10
+    ).pack(
+        side="left",
+        padx=3
+    )
+
+    tk.Button(
+        frame_original,
+        text="Pilih Video",
+        command=choose_video_gui,
+        bg=PRIMARY,
+        fg="white",
+        width=25
+    ).pack(pady=2)
+
+    tk.Button(
+        frame_original,
+        text="Enkripsi Video",
+        command=encrypt_gui,
+        bg=PRIMARY,
+        fg="white",
+        width=25
+    ).pack(pady=2)
+
+    # Durasi enkripsi
+    tk.Label(
+        frame_original,
+        textvariable=encryption_time,
+        font=("Arial", 10, "bold"),
+        bg=BG,
+        fg="#15803D"
+    ).pack(pady=3)
 
 
-    # Tempat preview hasil dekripsi
+    # ======================================
+    # BAGIAN HASIL DEKRIPSI
+    # ======================================
+
+    frame_decrypted = tk.Frame(
+        frame_main,
+        bg=BG
+    )
+
+    frame_decrypted.grid(
+        row=0,
+        column=1,
+        sticky="nsew",
+        padx=10
+    )
+
+    tk.Label(
+        frame_decrypted,
+        text="Hasil Dekripsi",
+        font=("Arial", 11, "bold"),
+        bg=BG
+    ).pack(pady=2)
+
     preview_decrypted = tk.Frame(
-        frame_video,
-        width=300,
-        height=150,
-        bg="black",
-        relief="solid",
-        bd=1
+        frame_decrypted,
+        width=320,
+        height=180,
+        bg="white",
+        highlightbackground=SECONDARY,
+        highlightthickness=1
     )
-    preview_decrypted.grid(row=1, column=1, padx=10)
+
+    preview_decrypted.pack(pady=2)
     preview_decrypted.pack_propagate(False)
 
     label_decrypted = tk.Label(
         preview_decrypted,
         text="Hasil Dekripsi",
-        bg="black",
-        fg="white"
+        bg="white"
     )
-    label_decrypted.pack(fill="both", expand=True)
 
-
-    # Kontrol video asli
-    control_original = tk.Frame(
-        frame_video, bg="#F0F4F8"
+    label_decrypted.pack(
+        fill="both",
+        expand=True
     )
-    control_original.grid(row=2, column=0, pady=3)
 
-    tk.Button(
-        control_original,
-        text="Play",
-        command=play_original,
-        bg="#18365C",
-        fg="white",
-        width=10
-    ).pack(side="left", padx=5)
+    # Informasi video hasil
+    tk.Label(
+        frame_decrypted,
+        textvariable=decrypted_info,
+        font=("Arial", 9),
+        bg=BG,
+        wraplength=380
+    ).pack(pady=2)
 
-    tk.Button(
-        control_original,
-        text="Stop",
-        command=stop_video,
-        bg="#64748B",
-        fg="white",
-        width=10
-    ).pack(side="left", padx=5)
-
-
-    # Kontrol video hasil dekripsi
+    # Container tombol Play dan Stop
     control_decrypted = tk.Frame(
-        frame_video, bg="#F0F4F8"
+        frame_decrypted,
+        bg=BG
     )
-    control_decrypted.grid(row=2, column=1, pady=3)
+
+    control_decrypted.pack(pady=2)
 
     tk.Button(
         control_decrypted,
-        text="Play",
+        text="Play Hasil Dekripsi",
         command=play_decrypted,
-        bg="#18365C",
+        bg=PRIMARY,
         fg="white",
-        width=10
-    ).pack(side="left", padx=5)
+        width=18
+    ).pack(
+        side="left",
+        padx=3
+    )
 
     tk.Button(
         control_decrypted,
         text="Stop",
         command=stop_video,
-        bg="#64748B",
+        bg=SECONDARY,
         fg="white",
         width=10
-    ).pack(side="left", padx=5)
+    ).pack(
+        side="left",
+        padx=3
+    )
 
-
-    # Tombol Pilih Video
     tk.Button(
-        frame_video,
-        text="Pilih Video",
-        command=select_video,
-        bg="#18365C",
-        fg="white",
-        width=25
-    ).grid(row=3, column=0, pady=3)
-
-
-    # Tombol Pilih File Enkripsi
-    tk.Button(
-        frame_video,
+        frame_decrypted,
         text="Pilih File Enkripsi",
-        command=select_encrypted,
-        bg="#18365C",
+        command=choose_encrypted_gui,
+        bg=PRIMARY,
         fg="white",
         width=25
-    ).grid(row=3, column=1, pady=3)
+    ).pack(pady=2)
 
-
-    # Tombol Enkripsi Video
     tk.Button(
-        frame_video,
-        text="Enkripsi Video",
-        command=encrypt_gui,
-        bg="#18365C",
-        fg="white",
-        width=25
-    ).grid(row=4, column=0, pady=3)
-
-
-    # Tombol Dekripsi Video
-    tk.Button(
-        frame_video,
+        frame_decrypted,
         text="Dekripsi Video",
         command=decrypt_gui,
-        bg="#18365C",
+        bg=PRIMARY,
         fg="white",
         width=25
-    ).grid(row=4, column=1, pady=3)
+    ).pack(pady=2)
 
-
-    # Tombol Reset
-    tk.Button(
-        parent,
-        text="Reset",
-        command=reset_gui,
-        bg="#64748B",
-        fg="white",
-        width=20
+    # Durasi dekripsi
+    tk.Label(
+        frame_decrypted,
+        textvariable=decryption_time,
+        font=("Arial", 10, "bold"),
+        bg=BG,
+        fg="#15803D"
     ).pack(pady=3)
 
 
+    # ======================================
+    # INFORMASI FORMAT VIDEO
+    # ======================================
 
+    tk.Label(
+        frame_main,
+        text="Format video: MP4, AVI, MOV, MKV | Maksimal 10 MB",
+        font=("Arial", 9),
+        bg=BG,
+        fg=SECONDARY
+    ).grid(
+        row=1,
+        column=0,
+        columnspan=2,
+        pady=3
+    )
+
+
+    # Menghentikan pemutaran saat tab dihancurkan
+    def cleanup(event):
+
+        if event.widget == parent:
+            stop_video(False)
+
+    parent.bind(
+        "<Destroy>",
+        cleanup,
+        add="+"
+    )
