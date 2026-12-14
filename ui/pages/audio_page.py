@@ -1,4 +1,3 @@
-
 import customtkinter as ctk
 
 from tkinter import filedialog, messagebox
@@ -36,14 +35,17 @@ MAX_SIZE = 10_000_000
 AUDIO_EXTENSIONS = {
     ".mp3",
     ".wav",
-    ".ogg"
+    ".ogg",
+    ".mpeg",
+    ".mpg"
 }
 
 AUDIO_TYPES = [
-    ("Audio Files", "*.mp3 *.wav *.ogg"),
+    ("Audio Files", "*.mp3 *.wav *.ogg *.mpeg *.mpg"),
     ("MP3 Audio", "*.mp3"),
     ("WAV Audio", "*.wav"),
-    ("OGG Audio", "*.ogg")
+    ("OGG Audio", "*.ogg"),
+    ("MPEG Audio", "*.mpeg *.mpg")
 ]
 
 
@@ -218,7 +220,7 @@ class AudioPage(ctk.CTkScrollableFrame):
         ) = self.create_audio_panel(
             encrypt_card,
             title="No Audio Selected",
-            description="MP3, WAV or OGG",
+            description="MP3, WAV, OGG or MPEG",
             play_command=self.play_original
         )
 
@@ -870,7 +872,7 @@ class AudioPage(ctk.CTkScrollableFrame):
 
             raise ValueError(
                 "Unsupported audio format. "
-                "Use MP3, WAV or OGG."
+                "Use MP3, WAV, OGG or MPEG."
             )
 
         size = os.path.getsize(path)
@@ -1716,7 +1718,7 @@ class AudioPage(ctk.CTkScrollableFrame):
         )
 
         self.original_details.configure(
-            text="MP3, WAV or OGG"
+            text="MP3, WAV, OGG or MPEG"
         )
 
         self.original_playback.set_status(
